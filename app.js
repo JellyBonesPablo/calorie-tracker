@@ -30,6 +30,7 @@ const DEFAULTS = {
   settings: { target: 2000, resetHour: 0, weekStart: 1, macroTargets: { p: null, c: null, f: null } },
   entries: [],
   meals: [],
+  foods: [],
   hiddenFoods: [],
   tdee: { units: 'metric', sex: 'male', age: '', heightCm: '', weightKg: '', heightFt: '', heightIn: '', weightSt: '', weightLb: '', activity: '1.55', bodyFat: '' },
 };
@@ -55,6 +56,15 @@ function normalise(raw) {
         name: String(m.name || 'Meal'),
         items: m.items.filter(i => i && Number.isFinite(i.kcal))
           .map(i => ({ name: String(i.name || ''), kcal: i.kcal, p: i.p ?? null, c: i.c ?? null, f: i.f ?? null })),
+        uses: Number(m.uses) || 0,
+        lastUsed: Number(m.lastUsed) || 0,
+      })),
+    foods: (Array.isArray(raw.foods) ? raw.foods : [])
+      .filter(f => f && f.name && Number.isFinite(f.kcal))
+      .map(f => ({
+        id: f.id || uid(), name: String(f.name), kcal: f.kcal, p: f.p ?? null, c: f.c ?? null, f: f.f ?? null,
+        aliases: (Array.isArray(f.aliases) ? f.aliases : []).filter(k => typeof k === 'string'),
+        hidden: !!f.hidden,
       })),
     hiddenFoods: (Array.isArray(raw.hiddenFoods) ? raw.hiddenFoods : []).filter(k => typeof k === 'string'),
     tdee: { ...d.tdee, ...(raw.tdee || {}) },
@@ -110,7 +120,11 @@ const foodKey = e => `${e.name.trim().toLowerCase()}|${e.kcal}`;
 function pushEntry({ name = '', kcal, p = null, c = null, f = null }, ts = Date.now()) {
   const e = { id: uid(), ts, name: (name || '').trim(), kcal: round(kcal), p: p == null ? null : round(p), c: c == null ? null : round(c), f: f == null ? null : round(f) };
   state.entries.push(e);
-  if (e.name) state.hiddenFoods = state.hiddenFoods.filter(k => k !== foodKey(e)); // logging it again un-hides it
+  if (e.name) { // logging a food again un-hides it
+    const k = foodKey(e);
+    state.hiddenFoods = state.hiddenFoods.filter(x => x !== k);
+    for (const f of state.foods) if (f.hidden && savedKeys(f).includes(k)) f.hidden = false;
+  }
   return e;
 }
 function addEntry(data, ts = Date.now()) {
@@ -160,22 +174,46 @@ function entryLi(e) {
 }
 
 /* ---------- Frequent foods & meals ---------- */
-/** Unique named foods from the whole log, most-used first (ties: most recent). */
-function frequentFoods() {
-  const m = new Map();
+/*
+ * The food library is built from two sources:
+ *  - saved foods (state.foods): created or edited in the Foods tab. `aliases` holds the keys of
+ *    the versions they replaced, so usage counts carry over after an edit.
+ *  - foods found in the log: every distinct name + kcal pair not claimed by a saved food.
+ * Keys: "saved:<id>" for saved foods, "<name>|<kcal>" for log foods.
+ */
+const savedKeys = f => [foodKey(f), ...f.aliases];
+function foodLibrary() {
+  const usage = new Map();
   for (const e of state.entries) {
     if (!e.name) continue;
     const k = foodKey(e);
-    const x = m.get(k);
-    if (!x) m.set(k, { key: k, name: e.name, kcal: e.kcal, p: e.p, c: e.c, f: e.f, count: 1, last: e.ts });
-    else {
-      x.count++;
-      if (e.ts > x.last) Object.assign(x, { last: e.ts, name: e.name, p: e.p, c: e.c, f: e.f });
+    const u = usage.get(k);
+    if (!u) usage.set(k, { count: 1, last: e.ts, e });
+    else { u.count++; if (e.ts > u.last) { u.last = e.ts; u.e = e; } }
+  }
+  const claimed = new Set();
+  const out = [];
+  for (const f of state.foods) {
+    let count = 0, last = 0;
+    for (const k of savedKeys(f)) {
+      claimed.add(k);
+      const u = usage.get(k);
+      if (u) { count += u.count; last = Math.max(last, u.last); }
     }
+    out.push({ key: 'saved:' + f.id, id: f.id, saved: true, name: f.name, kcal: f.kcal, p: f.p, c: f.c, f: f.f, count, last, hidden: f.hidden });
   }
   const hidden = new Set(state.hiddenFoods);
-  return [...m.values()].filter(x => !hidden.has(x.key)).sort((a, b) => b.count - a.count || b.last - a.last);
+  for (const [k, u] of usage) {
+    if (claimed.has(k)) continue;
+    out.push({ key: k, saved: false, name: u.e.name, kcal: u.e.kcal, p: u.e.p, c: u.e.c, f: u.e.f, count: u.count, last: u.last, hidden: hidden.has(k) });
+  }
+  return out;
 }
+const byUse = (a, b) => b.count - a.count || b.last - a.last || a.name.localeCompare(b.name);
+/** Visible foods, most-used first (ties: most recent). */
+const frequentFoods = () => foodLibrary().filter(f => !f.hidden).sort(byUse);
+const findFood = key => foodLibrary().find(x => x.key === key);
+const mealsByUse = () => [...state.meals].sort((a, b) => b.uses - a.uses || b.lastUsed - a.lastUsed || a.name.localeCompare(b.name));
 const mealTotal = m => m.items.reduce((s, i) => s + i.kcal, 0);
 
 let savedTab = 'foods', savedQuery = '', foodsLimit = 10;
@@ -205,7 +243,7 @@ function renderSaved() {
     empty.hidden = shown.length > 0;
     empty.textContent = any ? 'No matching foods.' : 'Foods you log with a name will appear here, most used first.';
   } else {
-    let meals = [...state.meals];
+    let meals = mealsByUse();
     if (q) meals = meals.filter(m => m.name.toLowerCase().includes(q) || m.items.some(i => i.name.toLowerCase().includes(q)));
     more.hidden = true;
     list.innerHTML = meals.map(m => `<li><button class="saved-main" data-addmeal="${m.id}">
@@ -228,19 +266,26 @@ $('#showMoreFoods').addEventListener('click', () => { foodsLimit += 20; renderSa
 $('#newMealBtn').addEventListener('click', () => openMealDialog({ name: '', items: [] }));
 
 function addFood(key) {
-  const f = frequentFoods().find(x => x.key === key);
+  const f = findFood(key);
   if (!f) return;
   const e = addEntry(f);
   toast(`Added ${e.name}`, 'Undo', () => removeEntries([e.id]));
 }
-function hideFood(key) {
-  const f = frequentFoods().find(x => x.key === key);
-  state.hiddenFoods.push(key);
+function setFoodHidden(key, hidden) {
+  if (key.startsWith('saved:')) {
+    const f = state.foods.find(x => 'saved:' + x.id === key);
+    if (f) f.hidden = hidden;
+  } else {
+    state.hiddenFoods = state.hiddenFoods.filter(k => k !== key);
+    if (hidden) state.hiddenFoods.push(key);
+  }
   save();
-  renderSaved();
-  toast(`Removed ${f ? f.name : 'food'} from list`, 'Undo', () => {
-    state.hiddenFoods = state.hiddenFoods.filter(k => k !== key); save(); renderSaved();
-  });
+  renderAll();
+}
+function hideFood(key) {
+  const f = findFood(key);
+  setFoodHidden(key, true);
+  toast(`Hid ${f ? f.name : 'food'}`, 'Undo', () => setFoodHidden(key, false));
 }
 function addMeal(id) {
   const m = state.meals.find(x => x.id === id);
@@ -248,9 +293,11 @@ function addMeal(id) {
   const now = Date.now();
   // Slightly decreasing timestamps so the newest-first log lists items in meal order
   const ids = m.items.map((it, i) => pushEntry(it, now - i).id);
+  m.uses++;
+  m.lastUsed = now;
   save();
   renderAll();
-  toast(`Added ${m.name} · ${fmt(mealTotal(m))} kcal`, 'Undo', () => removeEntries(ids));
+  toast(`Added ${m.name} · ${fmt(mealTotal(m))} kcal`, 'Undo', () => { m.uses--; removeEntries(ids); });
 }
 
 /* ---------- Meal editor ---------- */
@@ -271,7 +318,7 @@ function openMealDialog(meal) {
 }
 function renderMealItems() {
   $('#mealItems').innerHTML = mealDraft.items.map((it, i) => `<li>
-      <div class="entry static"><span class="nm">${esc(it.name || 'Item')}</span><span class="kc">${fmt(it.kcal)}</span><span class="mac">${macroStr(it)}</span></div>
+      <button type="button" class="entry static" data-edititem="${i}" title="Edit item"><span class="nm">${esc(it.name || 'Item')}</span><span class="kc">${fmt(it.kcal)}</span><span class="mac">${macroStr(it)}</span></button>
       <button type="button" class="del" data-rmitem="${i}" aria-label="Remove item">×</button></li>`).join('');
   const t = totals(mealDraft.items);
   $('#mealTotal').textContent = mealDraft.items.length
@@ -310,7 +357,7 @@ $('#mealForm').addEventListener('submit', ev => {
     const m = state.meals.find(x => x.id === mealDraft.id);
     if (m) Object.assign(m, { name, items: mealDraft.items });
   } else {
-    state.meals.push({ id: uid(), name, items: mealDraft.items });
+    state.meals.push({ id: uid(), name, items: mealDraft.items, uses: 0, lastUsed: 0 });
   }
   save();
   mealDlg.close();
@@ -327,10 +374,148 @@ $('#mealDelete').addEventListener('click', () => {
   const [m] = state.meals.splice(i, 1);
   save();
   mealDlg.close();
-  renderSaved();
-  toast(`Deleted meal “${m.name}”`, 'Undo', () => { state.meals.splice(i, 0, m); save(); renderSaved(); });
+  renderAll();
+  toast(`Deleted meal “${m.name}”`, 'Undo', () => { state.meals.splice(i, 0, m); save(); renderAll(); });
 });
 mealDlg.addEventListener('click', ev => { if (ev.target === mealDlg) mealDlg.close(); });
+
+function editMealItem(i) {
+  const [it] = mealDraft.items.splice(i, 1);
+  mf.iname.value = it.name;
+  mf.ikcal.value = it.kcal;
+  mf.ip.value = it.p ?? ''; mf.ic.value = it.c ?? ''; mf.ifat.value = it.f ?? '';
+  $('#mealAddBox').open = true;
+  renderMealItems();
+  mf.ikcal.focus();
+  toast('Editing item: change it and tap “Add item”');
+}
+
+/* ---------- Foods tab (manage foods & meals) ---------- */
+let libTab = 'foods', libQuery = '', libSort = 'used';
+function foodSub(f) {
+  const mac = macroStr(f);
+  return `${fmt(f.kcal)} kcal${mac ? ' · ' + mac : ''} · ${f.count ? `used ${f.count}×` : 'not used yet'}`;
+}
+function renderLibrary() {
+  const q = libQuery.trim().toLowerCase();
+  const list = $('#libList');
+  const empty = $('#libEmpty');
+  $('#libNew').textContent = libTab === 'foods' ? '+ New food' : '+ New meal';
+  $('#libSort').hidden = libTab !== 'foods';
+  $('#libSearch').placeholder = libTab === 'foods' ? 'Search foods' : 'Search meals';
+
+  if (libTab === 'foods') {
+    const all = foodLibrary();
+    const sorters = {
+      used: byUse,
+      recent: (a, b) => b.last - a.last || a.name.localeCompare(b.name),
+      az: (a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: 'base' }) || a.kcal - b.kcal,
+    };
+    const match = f => !q || f.name.toLowerCase().includes(q);
+    const visible = all.filter(f => !f.hidden && match(f)).sort(sorters[libSort]);
+    const hidden = all.filter(f => f.hidden && match(f)).sort(sorters.az);
+    list.innerHTML = visible.map(f => `<li>
+        <button class="saved-main" data-editfood="${esc(f.key)}" title="Edit ${esc(f.name)}">
+          <span class="nm">${esc(f.name)}</span><span class="sub">${foodSub(f)}</span>
+        </button>
+        <button class="add-btn" data-addfood="${esc(f.key)}" aria-label="Log ${esc(f.name)}">+</button></li>`).join('');
+    empty.hidden = visible.length > 0;
+    empty.textContent = all.length ? 'No matching foods.' : 'No foods yet. Foods you log with a name show up here automatically, or tap “+ New food”.';
+    $('#libHiddenCard').hidden = hidden.length === 0;
+    $('#libHiddenCount').textContent = hidden.length;
+    $('#libHidden').innerHTML = hidden.map(f => `<li>
+        <div class="saved-main static"><span class="nm">${esc(f.name)}</span><span class="sub">${foodSub(f)}</span></div>
+        <button class="btn sm" data-unhide="${esc(f.key)}">Restore</button></li>`).join('');
+  } else {
+    $('#libHiddenCard').hidden = true;
+    const meals = mealsByUse().filter(m => !q || m.name.toLowerCase().includes(q) || m.items.some(i => i.name.toLowerCase().includes(q)));
+    list.innerHTML = meals.map(m => `<li>
+        <button class="saved-main" data-editmeal="${m.id}" title="Edit ${esc(m.name)}">
+          <span class="nm">${esc(m.name)}</span>
+          <span class="sub">${fmt(mealTotal(m))} kcal · ${m.items.length} item${m.items.length === 1 ? '' : 's'}${m.uses ? ` · used ${m.uses}×` : ''}</span>
+          <span class="sub">${esc(m.items.map(i => i.name || 'Item').join(', '))}</span>
+        </button>
+        <button class="del edit" data-dupmeal="${m.id}" aria-label="Duplicate ${esc(m.name)}" title="Duplicate">⧉</button>
+        <button class="add-btn" data-addmeal="${m.id}" aria-label="Log ${esc(m.name)}">+</button></li>`).join('');
+    empty.hidden = meals.length > 0;
+    empty.textContent = state.meals.length ? 'No matching meals.' : 'No meals yet. Tap “+ New meal”, or use “Select” on your log to turn foods you ate into a meal.';
+  }
+}
+for (const r of $$('input[name=libTab]')) r.addEventListener('change', () => { libTab = r.value; renderLibrary(); });
+$('#libSearch').addEventListener('input', ev => { libQuery = ev.target.value; renderLibrary(); });
+$('#libSort').addEventListener('change', ev => { libSort = ev.target.value; renderLibrary(); });
+$('#libNew').addEventListener('click', () => {
+  if (libTab === 'foods') openFoodDialog(null);
+  else openMealDialog({ name: '', items: [] });
+});
+function duplicateMeal(id) {
+  const m = state.meals.find(x => x.id === id);
+  if (!m) return;
+  openMealDialog({ name: `${m.name} (copy)`, items: m.items });
+}
+
+/* Food editor */
+const foodDlg = $('#foodDialog');
+const ff = $('#foodForm').elements;
+let foodCtx = null; // { key } for an existing food, null for a new one
+function openFoodDialog(key) {
+  const f = key ? findFood(key) : null;
+  foodCtx = f ? { key } : null;
+  ff.fname.value = f ? f.name : '';
+  ff.fkcal.value = f ? f.kcal : '';
+  ff.fp.value = f?.p ?? ''; ff.fc.value = f?.c ?? ''; ff.ffat.value = f?.f ?? '';
+  $('#foodTitle').textContent = f ? 'Edit food' : 'New food';
+  $('#foodUsage').textContent = f ? (f.count ? `Logged ${f.count}×, last on ${dayLabel(dayKey(f.last)).replace(/^(Today|Yesterday) · /, '')}.` : 'Not logged yet.') : '';
+  $('#foodPastNote').hidden = !f || !f.count;
+  $('#foodDelete').hidden = !f;
+  foodDlg.showModal();
+  (f ? ff.fkcal : ff.fname).focus();
+}
+$('#foodForm').addEventListener('submit', ev => {
+  ev.preventDefault();
+  const name = ff.fname.value.trim();
+  const kcal = num(ff.fkcal.value);
+  if (!name) { ff.fname.focus(); toast('Give the food a name'); return; }
+  if (!Number.isFinite(kcal) || kcal < 0) { ff.fkcal.focus(); return; }
+  const data = { name, kcal: round(kcal), p: optNum(ff.fp.value), c: optNum(ff.fc.value), f: optNum(ff.ffat.value) };
+  for (const m of ['p', 'c', 'f']) if (data[m] != null) data[m] = round(data[m]);
+  if (!foodCtx) {
+    state.foods.push({ id: uid(), ...data, aliases: [], hidden: false });
+  } else if (foodCtx.key.startsWith('saved:')) {
+    const f = state.foods.find(x => 'saved:' + x.id === foodCtx.key);
+    if (f) {
+      const oldKey = foodKey(f);
+      Object.assign(f, data);
+      if (oldKey !== foodKey(f) && !f.aliases.includes(oldKey)) f.aliases.push(oldKey);
+    }
+  } else {
+    // A food that only existed in the log: turn it into a saved food that keeps its usage history
+    state.foods.push({ id: uid(), ...data, aliases: foodKey(data) === foodCtx.key ? [] : [foodCtx.key], hidden: false });
+  }
+  save();
+  foodDlg.close();
+  renderAll();
+  toast(`Saved ${name}`);
+});
+$('#foodCancel').addEventListener('click', () => foodDlg.close());
+$('#foodDelete').addEventListener('click', () => {
+  const key = foodCtx.key;
+  const before = { foods: structuredClone(state.foods), hiddenFoods: [...state.hiddenFoods] };
+  const f = findFood(key);
+  if (key.startsWith('saved:')) {
+    const i = state.foods.findIndex(x => 'saved:' + x.id === key);
+    const [sf] = state.foods.splice(i, 1);
+    // keep its logged versions out of the list too (they can be restored from "Hidden")
+    for (const k of savedKeys(sf)) if (!state.hiddenFoods.includes(k)) state.hiddenFoods.push(k);
+  } else if (!state.hiddenFoods.includes(key)) state.hiddenFoods.push(key);
+  save();
+  foodDlg.close();
+  renderAll();
+  toast(`Removed ${f ? f.name : 'food'}`, 'Undo', () => {
+    state.foods = before.foods; state.hiddenFoods = before.hiddenFoods; save(); renderAll();
+  });
+});
+foodDlg.addEventListener('click', ev => { if (ev.target === foodDlg) foodDlg.close(); });
 
 /* ---------- Selecting log entries to make a meal ---------- */
 let selection = null;
@@ -423,6 +608,8 @@ function openEntryDialog(data, mode, id = null) {
   $('#entryDialogTitle').textContent = mode === 'edit' ? 'Edit food' : 'Add to today';
   $('#entrySave').textContent = mode === 'edit' ? 'Save' : 'Add';
   $('#entryDelete').hidden = mode !== 'edit';
+  $('#entrySaveFoodRow').hidden = mode === 'edit';
+  ef.esavefood.checked = false;
   dialogCtx = { mode, id };
   dlg.showModal();
   (mode === 'edit' ? ef.ekcal : ef.ename).focus();
@@ -438,8 +625,14 @@ $('#entryForm').addEventListener('submit', ev => {
     save();
     renderAll();
   } else {
+    if (ef.esavefood.checked) {
+      if (!data.name) { ef.ename.focus(); toast('Add a name to save it to Foods'); return; }
+      const exists = state.foods.some(f => savedKeys(f).includes(foodKey(data)));
+      const r1 = v => v == null ? null : round(v);
+      if (!exists) state.foods.push({ id: uid(), name: data.name, kcal: data.kcal, p: r1(data.p), c: r1(data.c), f: r1(data.f), aliases: [], hidden: false });
+    }
     const e = addEntry(data);
-    toast(`Added ${e.name || fmt(e.kcal) + ' kcal'}`);
+    toast(`Added ${e.name || fmt(e.kcal) + ' kcal'}${ef.esavefood.checked ? ' and saved to Foods' : ''}`);
   }
   dlg.close();
 });
@@ -474,6 +667,14 @@ document.addEventListener('click', ev => {
   if (am) { addMeal(am.dataset.addmeal); return; }
   const em = ev.target.closest('[data-editmeal]');
   if (em) { const m = state.meals.find(x => x.id === em.dataset.editmeal); if (m) openMealDialog(m); return; }
+  const ef_ = ev.target.closest('[data-editfood]');
+  if (ef_) { openFoodDialog(ef_.dataset.editfood); return; }
+  const un = ev.target.closest('[data-unhide]');
+  if (un) { const f = findFood(un.dataset.unhide); setFoodHidden(un.dataset.unhide, false); toast(`Restored ${f ? f.name : 'food'}`); return; }
+  const dm = ev.target.closest('[data-dupmeal]');
+  if (dm) { duplicateMeal(dm.dataset.dupmeal); return; }
+  const ei = ev.target.closest('[data-edititem]');
+  if (ei && mealDraft) { editMealItem(Number(ei.dataset.edititem)); return; }
   const rm = ev.target.closest('[data-rmitem]');
   if (rm && mealDraft) { mealDraft.items.splice(Number(rm.dataset.rmitem), 1); renderMealItems(); }
 });
@@ -830,7 +1031,7 @@ function toast(msg, actionLabel, action) {
 }
 
 /* ---------- Navigation & header ---------- */
-const TITLES = { today: 'Today', calc: 'Calculators', tdee: 'TDEE', history: 'History', settings: 'Settings' };
+const TITLES = { foods: 'Foods', today: 'Today', calc: 'Calculators', tdee: 'TDEE', history: 'History', settings: 'Settings' };
 let currentView = 'today';
 function showView(v) {
   currentView = v;
@@ -854,6 +1055,7 @@ function updateMeta() {
 function renderAll() {
   renderToday();
   renderSaved();
+  renderLibrary();
   renderHistory();
   renderTdee();
   updateMeta();

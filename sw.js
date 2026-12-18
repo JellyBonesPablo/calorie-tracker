@@ -1,5 +1,5 @@
 // Offline support: serve from cache, refresh the cache in the background.
-const CACHE = 'calorie-tracker-v5';
+const CACHE = 'calorie-tracker-v6';
 const ASSETS = [
   './',
   'index.html',

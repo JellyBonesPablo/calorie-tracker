@@ -293,3 +293,14 @@ dialog::backdrop { background: rgba(0,0,0,.45); }
 .wk-col[data-weekday]:hover .hit, .wk-col[data-weekday]:focus-visible .hit { fill: var(--field); }
 #weekStats { margin-top: 12px; }
 .over-text { color: var(--warn); }
+
+/* Foods tab */
+.sort { width: auto; flex: none; margin: 0; }
+.saved-main.static { cursor: default; }
+.saved li .btn.sm { flex: none; }
+.saved li .add-btn + .del, .saved li .del + .add-btn { margin-left: 4px; }
+#libHiddenCard summary { cursor: pointer; color: var(--muted); font-size: .9rem; }
+#libHiddenCard[open] summary { margin-bottom: 8px; }
+.check-row { display: flex; align-items: center; gap: 8px; color: var(--text); font-size: .9rem; }
+.check-row input { width: 20px; height: 20px; min-height: 0; margin: 0; accent-color: var(--accent); }
+button.entry.static { width: 100%; cursor: pointer; }
