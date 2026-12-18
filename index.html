@@ -1,0 +1,324 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#f4f5f7" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#0b1120" media="(prefers-color-scheme: dark)">
+<meta name="description" content="Simple daily calorie tracker">
+<title>Calorie Tracker</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icons/icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="icons/icon-192.png">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<meta name="apple-mobile-web-app-title" content="Calories">
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+<div class="app">
+  <header class="topbar">
+    <h1 id="viewTitle">Today</h1>
+    <p id="dayMeta" class="muted small"></p>
+  </header>
+
+  <main>
+    <!-- TODAY -->
+    <section class="view" id="view-today">
+      <div class="card summary">
+        <div class="ring-wrap">
+          <svg viewBox="0 0 120 120" class="ring" aria-hidden="true">
+            <circle class="ring-bg" cx="60" cy="60" r="52"/>
+            <circle id="ringFg" class="ring-fg" cx="60" cy="60" r="52"/>
+          </svg>
+          <div class="ring-center">
+            <div id="remainNum" class="big">0</div>
+            <div id="remainLbl" class="muted small">kcal left</div>
+          </div>
+        </div>
+        <div class="stats">
+          <div><span class="muted small">Eaten</span><strong id="statEaten">0</strong></div>
+          <div><span class="muted small">Target</span><strong id="statTarget">0</strong></div>
+          <div><span class="muted small">Items</span><strong id="statCount">0</strong></div>
+        </div>
+        <div id="macroBars" class="macros" hidden></div>
+      </div>
+
+      <form id="quickAdd" class="card" autocomplete="off">
+        <h2>Add food</h2>
+        <div class="row">
+          <input name="qname" placeholder="Food (optional)" class="grow" aria-label="Food name">
+          <input name="qkcal" inputmode="decimal" placeholder="kcal" class="kcal-input" aria-label="Calories" required>
+        </div>
+        <details class="optional">
+          <summary>Macros (optional)</summary>
+          <div class="grid3">
+            <label>Protein g<input name="p" inputmode="decimal"></label>
+            <label>Carbs g<input name="c" inputmode="decimal"></label>
+            <label>Fat g<input name="f" inputmode="decimal"></label>
+          </div>
+        </details>
+        <button class="btn primary block" type="submit">Add</button>
+        <p class="muted small hint">Tip: number fields accept simple sums, e.g. <code>250+120</code>.</p>
+      </form>
+
+      <div id="savedCard" class="card">
+        <div class="card-head">
+          <h2>Add again</h2>
+          <div class="seg compact" role="radiogroup" aria-label="Show">
+            <label><input type="radio" name="savedTab" value="foods" checked><span>Frequent</span></label>
+            <label><input type="radio" name="savedTab" value="meals"><span>Meals</span></label>
+          </div>
+        </div>
+        <input id="savedSearch" type="search" placeholder="Search foods you've logged" aria-label="Search">
+        <ul id="savedList" class="saved"></ul>
+        <p id="savedEmpty" class="muted small"></p>
+        <button id="showMoreFoods" class="btn sm block" type="button" hidden>Show more</button>
+        <button id="newMealBtn" class="btn block" type="button" hidden>+ New meal</button>
+      </div>
+
+      <div class="card">
+        <div class="card-head">
+          <h2>Today's log</h2>
+          <button class="btn sm" type="button" data-select>Select</button>
+        </div>
+        <ul id="todayList" class="entries"></ul>
+        <p id="todayEmpty" class="muted">Nothing logged yet.</p>
+      </div>
+    </section>
+
+    <!-- CALCULATORS -->
+    <section class="view" id="view-calc" hidden>
+      <form class="card calc" data-calc="weight" autocomplete="off">
+        <h2>By weight</h2>
+        <p class="muted small">e.g. label says 150 kcal per 100 g and you had 175 g.</p>
+        <div class="grid2">
+          <label>Label amount (g/ml)<input name="refAmt" inputmode="decimal" value="100"></label>
+          <label>kcal in that amount<input name="refKcal" inputmode="decimal"></label>
+        </div>
+        <label>You had (g/ml)<input name="eaten" inputmode="decimal"></label>
+        <details class="optional">
+          <summary>Macros per label amount (optional)</summary>
+          <div class="grid3">
+            <label>Protein g<input name="p" inputmode="decimal"></label>
+            <label>Carbs g<input name="c" inputmode="decimal"></label>
+            <label>Fat g<input name="f" inputmode="decimal"></label>
+          </div>
+        </details>
+        <div class="calc-result"><div class="res">—</div><button type="button" class="btn primary add" disabled>Add to today</button></div>
+        <p class="muted small hint">Home cooking: put the whole pot's cooked weight as the label amount and its total kcal, then weigh your portion.</p>
+      </form>
+
+      <form class="card calc" data-calc="serving" autocomplete="off">
+        <h2>By serving</h2>
+        <p class="muted small">e.g. 90 kcal per biscuit and you had 3 (fractions like 1/2 work).</p>
+        <div class="grid2">
+          <label>kcal per serving<input name="perKcal" inputmode="decimal"></label>
+          <label>Servings eaten<input name="count" inputmode="decimal" value="1"></label>
+        </div>
+        <details class="optional">
+          <summary>Macros per serving (optional)</summary>
+          <div class="grid3">
+            <label>Protein g<input name="p" inputmode="decimal"></label>
+            <label>Carbs g<input name="c" inputmode="decimal"></label>
+            <label>Fat g<input name="f" inputmode="decimal"></label>
+          </div>
+        </details>
+        <div class="calc-result"><div class="res">—</div><button type="button" class="btn primary add" disabled>Add to today</button></div>
+      </form>
+
+      <form class="card calc" data-calc="split" autocomplete="off">
+        <h2>Split a pack or recipe</h2>
+        <p class="muted small">e.g. a 1,200 kcal pizza cut into 8 slices and you had 3.</p>
+        <label>Total kcal<input name="totalKcal" inputmode="decimal"></label>
+        <div class="grid2">
+          <label>Split into (portions)<input name="portions" inputmode="decimal"></label>
+          <label>Portions eaten<input name="ate" inputmode="decimal" value="1"></label>
+        </div>
+        <details class="optional">
+          <summary>Total macros (optional)</summary>
+          <div class="grid3">
+            <label>Protein g<input name="p" inputmode="decimal"></label>
+            <label>Carbs g<input name="c" inputmode="decimal"></label>
+            <label>Fat g<input name="f" inputmode="decimal"></label>
+          </div>
+        </details>
+        <div class="calc-result"><div class="res">—</div><button type="button" class="btn primary add" disabled>Add to today</button></div>
+      </form>
+
+      <form class="card calc" data-calc="kj" autocomplete="off">
+        <h2>kJ to kcal</h2>
+        <label>Kilojoules (kJ)<input name="kj" inputmode="decimal"></label>
+        <div class="calc-result"><div class="res">—</div><button type="button" class="btn primary add" disabled>Add to today</button></div>
+      </form>
+
+      <form class="card calc" data-calc="macros" autocomplete="off">
+        <h2>From macros</h2>
+        <p class="muted small">Protein &amp; carbs 4 kcal/g, fat 9, alcohol 7.</p>
+        <div class="grid2">
+          <label>Protein g<input name="p" inputmode="decimal"></label>
+          <label>Carbs g<input name="c" inputmode="decimal"></label>
+          <label>Fat g<input name="f" inputmode="decimal"></label>
+          <label>Alcohol g<input name="alc" inputmode="decimal"></label>
+        </div>
+        <div class="calc-result"><div class="res">—</div><button type="button" class="btn primary add" disabled>Add to today</button></div>
+      </form>
+    </section>
+
+    <!-- TDEE -->
+    <section class="view" id="view-tdee" hidden>
+      <form id="tdeeForm" class="card" autocomplete="off">
+        <h2>TDEE calculator</h2>
+        <p class="muted small">Estimates the calories you burn per day. Uses the Mifflin-St Jeor formula, or Katch-McArdle if you give a body fat %.</p>
+        <div class="seg" role="radiogroup" aria-label="Units">
+          <label><input type="radio" name="units" value="metric"><span>Metric</span></label>
+          <label><input type="radio" name="units" value="imperial"><span>Imperial</span></label>
+        </div>
+        <div class="grid2">
+          <label>Sex<select name="sex"><option value="male">Male</option><option value="female">Female</option></select></label>
+          <label>Age<input name="age" inputmode="numeric"></label>
+        </div>
+        <div class="grid2 metric-only">
+          <label>Height (cm)<input name="heightCm" inputmode="decimal"></label>
+          <label>Weight (kg)<input name="weightKg" inputmode="decimal"></label>
+        </div>
+        <div class="grid2 imperial-only">
+          <label>Height (ft)<input name="heightFt" inputmode="decimal"></label>
+          <label>(in)<input name="heightIn" inputmode="decimal"></label>
+          <label>Weight (st)<input name="weightSt" inputmode="decimal"></label>
+          <label>(lb)<input name="weightLb" inputmode="decimal"></label>
+        </div>
+        <label>Activity
+          <select name="activity">
+            <option value="1.2">Sedentary (desk job, little exercise)</option>
+            <option value="1.375">Lightly active (exercise 1–3 days/wk)</option>
+            <option value="1.55">Moderately active (3–5 days/wk)</option>
+            <option value="1.725">Very active (6–7 days/wk)</option>
+            <option value="1.9">Extremely active (physical job + training)</option>
+          </select>
+        </label>
+        <label>Body fat % (optional)<input name="bodyFat" inputmode="decimal"></label>
+      </form>
+      <div id="tdeeResult" class="card" hidden></div>
+    </section>
+
+    <!-- HISTORY -->
+    <section class="view" id="view-history" hidden>
+      <div id="weekCard" class="card">
+        <div class="card-head">
+          <button class="btn sm icon" type="button" id="weekPrev" aria-label="Previous week">‹</button>
+          <div class="week-title"><h2 id="weekTitle">This week</h2><span id="weekRange" class="muted small"></span></div>
+          <button class="btn sm icon" type="button" id="weekNext" aria-label="Next week">›</button>
+        </div>
+        <div id="weekChart" class="week-chart"></div>
+        <div id="weekStats" class="hist-stats"></div>
+        <p id="weekNote" class="muted small hint"></p>
+      </div>
+      <div class="card">
+        <div class="card-head">
+          <h2>Past days</h2>
+          <button class="btn sm" type="button" data-select>Select</button>
+        </div>
+        <div id="histList"></div>
+        <p id="histEmpty" class="muted">No history yet.</p>
+      </div>
+    </section>
+
+    <!-- SETTINGS -->
+    <section class="view" id="view-settings" hidden>
+      <form id="settingsForm" class="card" autocomplete="off">
+        <h2>Daily target</h2>
+        <label>Calorie target (kcal)<input name="target" inputmode="numeric"></label>
+        <label>New day starts at<select name="resetHour"></select></label>
+        <p class="muted small">Anything logged before this time counts toward the previous day. The TDEE tab can suggest a target.</p>
+        <label>Week starts on<select name="weekStart"><option value="1">Monday</option><option value="0">Sunday</option><option value="6">Saturday</option></select></label>
+        <h2>Macro targets (optional)</h2>
+        <div class="grid3">
+          <label>Protein g<input name="p" inputmode="decimal"></label>
+          <label>Carbs g<input name="c" inputmode="decimal"></label>
+          <label>Fat g<input name="f" inputmode="decimal"></label>
+        </div>
+      </form>
+      <div class="card">
+        <h2>App</h2>
+        <button id="installBtn" class="btn primary block" type="button" hidden>Install app</button>
+        <p id="iosHint" class="muted small" hidden>On iPhone/iPad: tap Share, then “Add to Home Screen”.</p>
+        <div class="btn-row">
+          <button id="exportBtn" class="btn" type="button">Export data</button>
+          <label class="btn">Import data<input id="importFile" type="file" accept="application/json,.json" hidden></label>
+        </div>
+        <button id="clearBtn" class="btn danger block" type="button">Delete all data</button>
+        <p class="muted small">Your data is stored only on this device.</p>
+      </div>
+    </section>
+  </main>
+
+  <nav class="tabbar">
+    <button data-view="today" class="active"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/><path d="M12 4a8 8 0 0 1 8 8"/></svg><span>Today</span></button>
+    <button data-view="calc"><svg viewBox="0 0 24 24"><rect x="5" y="3" width="14" height="18" rx="2"/><path d="M8 7h8M8 12h2M14 12h2M8 16h2M14 16h2"/></svg><span>Calculators</span></button>
+    <button data-view="tdee"><svg viewBox="0 0 24 24"><path d="M12 21c-4 0-7-3-7-7 0-4 4-6 4-11 3 2 5 4 5 7 1-1 2-2 2-4 2 2 3 5 3 8 0 4-3 7-7 7z"/></svg><span>TDEE</span></button>
+    <button data-view="history"><svg viewBox="0 0 24 24"><path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/></svg><span>History</span></button>
+    <button data-view="settings"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M4.9 19.1 7 17M17 7l2.1-2.1"/></svg><span>Settings</span></button>
+  </nav>
+</div>
+
+<dialog id="entryDialog">
+  <form id="entryForm" autocomplete="off">
+    <h2 id="entryDialogTitle">Edit food</h2>
+    <label>Food<input name="ename" placeholder="Optional"></label>
+    <label>Calories (kcal)<input name="ekcal" inputmode="decimal" required></label>
+    <div class="grid3">
+      <label>Protein g<input name="ep" inputmode="decimal"></label>
+      <label>Carbs g<input name="ec" inputmode="decimal"></label>
+      <label>Fat g<input name="ef" inputmode="decimal"></label>
+    </div>
+    <div class="btn-row">
+      <button type="button" id="entryDelete" class="btn danger">Delete</button>
+      <span class="grow"></span>
+      <button type="button" id="entryCancel" class="btn">Cancel</button>
+      <button type="submit" class="btn primary" id="entrySave">Save</button>
+    </div>
+  </form>
+</dialog>
+
+<dialog id="mealDialog">
+  <form id="mealForm" autocomplete="off">
+    <h2 id="mealTitle">New meal</h2>
+    <label>Meal name<input name="mname" placeholder="e.g. Usual breakfast"></label>
+    <ul id="mealItems" class="entries"></ul>
+    <p id="mealTotal" class="muted small"></p>
+    <details class="optional" id="mealAddBox">
+      <summary>Add an item</summary>
+      <div class="row">
+        <input name="iname" class="grow" placeholder="Food" list="foodNames" aria-label="Item name">
+        <input name="ikcal" class="kcal-input" placeholder="kcal" inputmode="decimal" aria-label="Item calories">
+      </div>
+      <div class="grid3">
+        <label>Protein g<input name="ip" inputmode="decimal"></label>
+        <label>Carbs g<input name="ic" inputmode="decimal"></label>
+        <label>Fat g<input name="ifat" inputmode="decimal"></label>
+      </div>
+      <button type="button" id="mealAddItem" class="btn block">Add item</button>
+    </details>
+    <div class="btn-row">
+      <button type="button" id="mealDelete" class="btn danger">Delete</button>
+      <span class="grow"></span>
+      <button type="button" id="mealCancel" class="btn">Cancel</button>
+      <button type="submit" class="btn primary">Save meal</button>
+    </div>
+  </form>
+</dialog>
+<datalist id="foodNames"></datalist>
+
+<div id="selBar" class="selbar" hidden>
+  <span id="selCount">Tap foods to select</span>
+  <button type="button" class="btn sm" id="selCancel">Cancel</button>
+  <button type="button" class="btn sm primary" id="selSave" disabled>Save as meal</button>
+</div>
+
+<div id="toast" class="toast" hidden><span id="toastMsg"></span><button id="toastAction" type="button" hidden></button></div>
+
+<script src="app.js"></script>
+</body>
+</html>
